@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kavishe Notepad Pro</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', sans-serif;
+      background: #fff;
+      color: #000;
+      transition: background 0.3s, color 0.3s;
+    }
+    body.dark { background: #121212; color: #fff; }
+    header, footer {
+      background: #007bff;
+      color: #fff;
+      padding: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    textarea {
+      width: 100%;
+      height: 70vh;
+      font-size: 16px;
+      line-height: 1.5;
+      padding: 10px;
+      resize: none;
+    }
+    input, select, button {
+      margin: 5px;
+      padding: 8px;
+      border-radius: 5px;
+      border: none;
+    }
+    button { background: #007bff; color: #fff; cursor: pointer; }
+    .note-card {
+      background: #f0f0f0;
+      margin: 5px;
+      padding: 10px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h2>Kavishe Notepad Pro</h2>
+    <input type="text" id="searchBar" placeholder="🔍 Tafuta...">
+    <button id="toggleDark">🌙</button>
+  </header>
+
+  <main>
+    <section id="noteEditor">
+      <input type="text" id="noteTitle" placeholder="Kichwa cha note">
+      <textarea id="noteContent" placeholder="Andika hadithi yako hapa..."></textarea>
+      <div>
+        <span id="wordCount">Maneno: 0</span> | 
+        <span id="charCount">Herufi: 0</span>
+      </div>
+      <select id="categorySelect">
+        <option value="Hadithi">Hadithi</option>
+        <option value="Kazi">Kazi</option>
+        <option value="Binafsi">Binafsi</option>
+      </select>
+      <div>
+        <button id="saveNote">💾 Hifadhi</button>
+        <button id="deleteNote">🗑️ Futa</button>
+        <button id="exportNote">📤 Export TXT</button>
+        <button id="backupBtn">♻ Backup</button>
+        <input type="file" id="restoreFile">
+      </div>
+    </section>
+
+    <section id="noteList"></section>
+  </main>
+
+  <footer>
+    <button id="newNote">📝 Mpya</button>
+    <button id="lockApp">🔐 Lock App</button>
+  </footer>
+
+  <script>
+    // PIN ya kufungua app
+    let appLocked = true;
+    const pin = "1234"; // unaweza kubadilisha
+    function unlockApp() {
+      const input = prompt("Weka PIN kufungua app:");
+      if (input === pin) { appLocked = false; alert("App imefunguliwa!"); }
+      else { alert("PIN si sahihi!"); }
+    }
+    document.getElementById("lockApp").onclick = () => { appLocked = true; alert("App imefungwa!"); unlockApp(); };
+
+    // IndexedDB setup
+    let db;
+    const request = indexedDB.open("KavisheNotepadDB", 1);
+    request.onupgradeneeded = e => {
+      db = e.target.result;
+      db.createObjectStore("notes", { keyPath: "id", autoIncrement: true });
+    };
+    request.onsuccess = e => { db = e.target.result; loadNotes(); };
+
+    const noteTitle = document.getElementById("noteTitle");
+    const noteContent = document.getElementById("noteContent");
+    const wordCount = document.getElementById("wordCount");
+    const charCount = document.getElementById("charCount");
+    const noteList = document.getElementById("noteList");
+
+    // Counters
+    noteContent.addEventListener("input", () => {
+      const words = noteContent.value.trim().split(/\s+/).filter(Boolean).length;
+      const chars = noteContent.value.length;
+      wordCount.textContent = `Maneno: ${words}`;
+      charCount.textContent = `Herufi: ${chars}`;
+    });
+
+    // Save note
+    document.getElementById("saveNote").onclick = () => {
+      if (appLocked) { unlockApp(); return; }
+      const tx = db.transaction("notes", "readwrite");
+      const store = tx.objectStore("notes");
+      const note = {
+        id: noteTitle.dataset.id ? parseInt(noteTitle.dataset.id) : Date.now(),
+        title: noteTitle.value,
+        content: noteContent.value,
+        category: document.getElementById("categorySelect").value,
+        favorite: false,
+        locked: false,
+        password: null,
+        date: new Date().toLocaleString()
+      };
+      store.put(note);
+      tx.oncomplete = loadNotes;
+    };
+
+    // Load notes
+    function loadNotes() {
+      noteList.innerHTML = "";
+      const tx = db.transaction("notes", "readonly");
+      const store = tx.objectStore("notes");
+      store.openCursor().onsuccess = e => {
+        const cursor = e.target.result;
+        if (cursor) {
+          const note = cursor.value;
+          const div = document.createElement("div");
+          div.className = "note-card";
+          div.textContent = `${note.title} (${note.category}) ⭐${note.favorite?"✔":"✖"}`;
+          div.onclick = () => openNote(note);
+          noteList.appendChild(div);
+          cursor.continue();
+        }
+      };
+    }
+
+    function openNote(note) {
+      if (note.locked) {
+        const pass = prompt("Weka password ya note:");
+        if (pass !== note.password) { alert("Password si sahihi!"); return; }
+      }
+      noteTitle.value = note.title;
+      noteTitle.dataset.id = note.id;
+      noteContent.value = note.content;
+    }
+
+    // Delete
+    document.getElementById("deleteNote").onclick = () => {
+      const id = parseInt(noteTitle.dataset.id);
+      const tx = db.transaction("notes", "readwrite");
+      const store = tx.objectStore("notes");
+      store.delete(id);
+      tx.oncomplete = loadNotes;
+    };
+
+    // Export TXT
+    document.getElementById("exportNote").onclick = () => {
+      const blob = new Blob([noteContent.value], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = noteTitle.value + ".txt";
+      a.click();
+    };
+
+    // Backup
+    document.getElementById("backupBtn").onclick = () => {
+      const tx = db.transaction("notes", "readonly");
+      const store = tx.objectStore("notes");
+      const notes = [];
+      store.openCursor().onsuccess = e => {
+        const cursor = e.target.result;
+        if (cursor) { notes.push(cursor.value); cursor.continue(); }
+        else {
+          const blob = new Blob([JSON.stringify(notes)], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "backup.json";
+          a.click();
+        }
+      };
+    };
+
+    // Restore
+    document.getElementById("restoreFile").addEventListener("change", e => {
+      const file = e.target.files[0];
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const notes = JSON.parse(ev.target.result);
+        const tx = db.transaction("notes", "readwrite");
+        const store = tx.objectStore("notes");
+        notes.forEach(n => store.put(n));
+        tx.oncomplete = loadNotes;
+      };
+      reader.readAsText(file);
+    });
+
+    // Dark mode
+    document.getElementById("toggleDark").onclick = () => {
+      document.body.classList.toggle("dark");
+    };
+
+    // New note
+    document.getElementById("newNote").onclick = () => {
+      noteTitle.value = "";
+      noteContent.value = "";
+      noteTitle.dataset.id = "";
+    };
+  </script>
+</body>
+</html>
